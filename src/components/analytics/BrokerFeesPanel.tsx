@@ -105,6 +105,8 @@ export function BrokerFeesPanel({ admin }: { admin: boolean }) {
                 <select id="bf-partner" value={filters.partner} onChange={(e) => setFilters({ partner: e.target.value })} className={`${inputClass} w-48`}>
                   <option value="">All partners</option>
                   {partnerNames.map((n) => <option key={n} value={n}>{n}</option>)}
+                  {/* A remembered choice with nothing in these dates: still shown by name, so it can't hide everything behind "All". */}
+                  {filters.partner && !partnerNames.includes(filters.partner) && <option value={filters.partner}>{filters.partner} (none in this period)</option>}
                 </select>
               </div>
             )}
@@ -114,6 +116,8 @@ export function BrokerFeesPanel({ admin }: { admin: boolean }) {
                 <select id="bf-agent" value={filters.agent} onChange={(e) => setFilters({ agent: e.target.value })} className={`${inputClass} w-48`}>
                   <option value="">All agents</option>
                   {agentNames.map((n) => <option key={n} value={n}>{n}</option>)}
+                  {/* A remembered choice with nothing in these dates: still shown by name, so it can't hide everything behind "All". */}
+                  {filters.agent && !agentNames.includes(filters.agent) && <option value={filters.agent}>{filters.agent} (none in this period)</option>}
                 </select>
               </div>
             )}
@@ -149,7 +153,7 @@ export function BrokerFeesPanel({ admin }: { admin: boolean }) {
             <OwedTable title="Owed to partners" rows={totals.byPartner} countLabel="clients" empty="No partner shares in this period." />
             <OwedTable title="Owed to agents" rows={totals.byAgent} countLabel="policies" empty="No agent shares in this period." />
           </div>
-          <SplitsTable rows={shown} admin />
+          <SplitsTable rows={shown} admin hiddenBy={rows && rows.length > shown.length ? { count: rows.length - shown.length, clear: clearFilters } : undefined} />
         </>
       ) : (
         <>
@@ -197,7 +201,7 @@ function OwedTable({ title, rows, countLabel, empty }: { title: string; rows: { 
   );
 }
 
-function SplitsTable({ rows, admin }: { rows: BrokerFeeSplit[]; admin: boolean }) {
+function SplitsTable({ rows, admin, hiddenBy }: { rows: BrokerFeeSplit[]; admin: boolean; /** Policies the Partner / Agent filter hides. */ hiddenBy?: { count: number; clear: () => void } }) {
   // The client opens on Markets & Quotes, at the market that holds the policy.
   const quotes = useAccountsStore((s) => s.quotes);
   const policyLink = (r: BrokerFeeSplit) => {
@@ -245,7 +249,12 @@ function SplitsTable({ rows, admin }: { rows: BrokerFeeSplit[]; admin: boolean }
         )}
       </CardHeader>
       <CardBody className="overflow-x-auto pt-0">
-        {rows.length === 0 ? (
+        {rows.length === 0 && hiddenBy ? (
+          <p className="py-2 text-sm text-[var(--color-ink-500)]" data-testid="broker-fees-hidden">
+            {hiddenBy.count} {hiddenBy.count === 1 ? 'policy is' : 'policies are'} hidden by the Partner / Agent filter.{' '}
+            <button type="button" className="cursor-pointer font-medium text-[var(--color-brand-700)] hover:underline" onClick={hiddenBy.clear}>Show all</button>
+          </p>
+        ) : rows.length === 0 ? (
           <p className="py-2 text-sm text-[var(--color-ink-500)]">No broker fees on policies bound in this period. Add one on a policy in Markets & Quotes.</p>
         ) : (
           <table className="min-w-full border-collapse" data-testid="broker-fee-rows">
