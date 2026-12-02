@@ -82,30 +82,34 @@ export function ImportStatementDialog({ entries, onClose, onSave }: { entries: M
     setFile(f);
     try {
       const { lines, problem, noAi } = await fileLines(f);
-      if (noAi) setFile(null);
-      const parsed = problem ? null : parseStatement(lines);
-      if (!parsed) {
+      if (noAi) {
+        setFile(null);
         setRows(null);
-        setMessage(problem ?? `The income and expense lines in “${f.name}” couldn’t be found.`);
+        setMessage(problem ?? '');
         return;
       }
-      show(parsed, f.name, false);
+      const parsed = problem ? null : parseStatement(lines);
+      if (parsed) return show(parsed, f.name, false);
     } catch {
-      setRows(null);
-      setMessage(`“${f.name}” couldn’t be read.`);
+      // read by AI below
     } finally {
       setBusy(false);
     }
+    // A layout, scan or photo the app can't read itself: AI reads it, into the same preview.
+    setRows(null);
+    await readWithAi(f);
   }
 
-  /** Only when the admin clicks it: the file's text goes to AI, which lists the lines for the same preview. */
-  async function readWithAi() {
-    if (!file) return;
+  /** The file's text goes to AI, which lists the lines for the same preview: on its own when the app can't read
+   *  the file, or when the admin clicks "Not right? Read with AI" / "Try again". */
+  async function readWithAi(f: File | null = file) {
+    if (!f) return;
     setAiBusy(true);
+    setMessage('');
     try {
       const { readStatementWithAi } = await import('../../services/finance/readStatementAI');
-      const res = await readStatementWithAi(file);
-      if (res.ok) show(res.statement, file.name, true);
+      const res = await readStatementWithAi(f);
+      if (res.ok) show(res.statement, f.name, true);
       else setMessage(res.message);
     } finally {
       setAiBusy(false);
@@ -186,6 +190,11 @@ export function ImportStatementDialog({ entries, onClose, onSave }: { entries: M
           </span>
           <span className="text-xs text-[var(--color-ink-500)]">PDF, Excel, CSV or a photo. Nothing is added until you check it.</span>
           {busy && <span className="text-xs text-[var(--color-ink-500)]">Reading…</span>}
+          {aiBusy && (
+            <span className="flex items-center gap-1.5 text-sm text-[var(--color-brand-700)]" role="status" data-testid="statement-ai-reading">
+              <Sparkles size={14} className="animate-pulse" /> Couldn’t read this layout — reading with AI…
+            </span>
+          )}
         </div>
       )}
       {message && (
@@ -193,8 +202,7 @@ export function ImportStatementDialog({ entries, onClose, onSave }: { entries: M
           <p>{message}</p>
           {file && !rows && (
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              {aiButton('Read with AI')}
-              <span className="text-xs text-amber-800">Sends the file’s text to the AI service. You check every line before it’s added.</span>
+              {aiButton('Try again')}
             </div>
           )}
         </div>
