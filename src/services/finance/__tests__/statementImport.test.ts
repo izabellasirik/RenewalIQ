@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alreadyAdded, parseStatement } from '../statementImport';
+import { alreadyAdded, parseStatement, rememberedCategory } from '../statementImport';
 
 // A made-up weekly statement in the same shape as the agency's (each line's cells, left to right).
 const statement = [
@@ -59,5 +59,37 @@ describe('reading an income & expense statement', () => {
     expect(parseStatement([['Statement Dec 28 – Jan 3, 2027'], ['EXPENSES'], ['Rent', '$2,500.00']])).toMatchObject({ from: '2026-12-28', date: '2027-01-03' });
     expect(parseStatement([['Prepared 11/23/2026'], ['INCOME'], ['Agency fees', '250']])!.date).toBe('2026-11-23');
     expect(parseStatement([['Driver schedule'], ['Name', 'DOB']])).toBeNull();
+  });
+});
+
+describe('a statement with the amount on the same piece of text as the name', () => {
+  const s = parseStatement([['Sample Agency, Inc.'], ['November 30, 2026'], ['INCOME'], ['No income this week'], ['EXPENSES'], ['Casey - $500.00'], ['Ben - $1,154.00'], ['Max - $0.00'], ['Rent: $2,500'], ['Office supplies 120.50']])!;
+  it('reads each line, the date, and leaves out $0', () => {
+    expect(s.date).toBe('2026-11-30');
+    expect(s.lines.map((l) => [l.kind, l.description, l.amountCents])).toEqual([
+      ['expense', 'Casey', 50000],
+      ['expense', 'Ben', 115400],
+      ['expense', 'Rent', 250000],
+      ['expense', 'Office supplies', 12050],
+    ]);
+    expect(s.skipped).toEqual(['Max ($0.00)']);
+  });
+  it('a date or a plain number on a line is not an amount', () => {
+    expect(parseStatement([['EXPENSES'], ['Week 47'], ['Paid November 30, 2026']])).toBeNull();
+  });
+});
+
+describe('a name entered before keeps its category', () => {
+  const before = [
+    { kind: 'expense' as const, category: 'Payroll', description: 'Casey - weekly base', date: '2026-11-22' },
+    { kind: 'expense' as const, category: 'Agent commission', description: 'Ben (4 sales)', date: '2026-11-22' },
+    { kind: 'expense' as const, category: 'Payroll', description: 'Ben - helped out', date: '2026-10-01' },
+  ];
+  it('takes the latest category for the same name; leaves known categories and unknown names alone', () => {
+    expect(rememberedCategory({ kind: 'expense', category: 'Other expense', description: 'Casey' }, before)).toBe('Payroll');
+    expect(rememberedCategory({ kind: 'expense', category: 'Other expense', description: 'Ben' }, before)).toBe('Agent commission');
+    expect(rememberedCategory({ kind: 'expense', category: 'Rent', description: 'Casey' }, before)).toBe('Rent');
+    expect(rememberedCategory({ kind: 'expense', category: 'Other expense', description: 'Quinn' }, before)).toBe('Other expense');
+    expect(rememberedCategory({ kind: 'income', category: 'Other income', description: 'Casey' }, before)).toBe('Other income');
   });
 });

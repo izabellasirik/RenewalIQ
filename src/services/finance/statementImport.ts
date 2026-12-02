@@ -89,6 +89,16 @@ function categorize(kind: MoneyKind, section: string, description: string): { ca
   return { category: 'Other expense' };
 }
 
+/** The amount at the end of a line written as one piece ("Diana - $500.00", "Rent: 2,500.00") put in a cell of its own.
+ *  Only a dollar sign or cents count, so a date ("November 30, 2026") isn't read as an amount. */
+const TRAILING_AMOUNT = /^(.*?\S)\s*[-–—:]?\s*(\(?-?\$\s?[\d,]+(?:\.\d{1,2})?\)?|\(?-?[\d,]+\.\d{2}\)?)$/;
+function splitAmount(cells: string[]): string[] {
+  if (cells.some((c) => cents(c) !== null)) return cells;
+  const last = cells.length - 1;
+  const m = last >= 0 ? TRAILING_AMOUNT.exec(clean(cells[last])) : null;
+  return m && cents(m[2]) !== null ? [...cells.slice(0, last), m[1], m[2]] : cells;
+}
+
 /** Reads a statement from its lines of text (each line's cells, left to right). Null when it isn't one. */
 export function parseStatement(lines: string[][]): ParsedStatement | null {
   const all = lines.map((cells) => clean(cells.join(' ')));
@@ -97,7 +107,8 @@ export function parseStatement(lines: string[][]): ParsedStatement | null {
   let section = '';
   const out: StatementLine[] = [];
   const skipped: string[] = [];
-  for (const [i, cells] of lines.entries()) {
+  for (const [i, raw] of lines.entries()) {
+    const cells = splitAmount(raw);
     const text = all[i];
     if (!text) continue;
     const heading = text.toUpperCase();
@@ -121,6 +132,24 @@ export function parseStatement(lines: string[][]): ParsedStatement | null {
     out.push({ key: `${i}`, kind, category, description: description.slice(0, 300), amountCents: Math.abs(amount), section, ...(replaces ? { replaces } : {}) });
   }
   return out.length ? { date, from, period, lines: out, skipped } : null;
+}
+
+/** The first word of a description, as a name ("Casey - weekly base" → "casey"); null when too short to go by. */
+const firstName = (d: string) => {
+  const w = /^[\p{L}'’]+/u.exec(clean(d))?.[0]?.toLowerCase() ?? '';
+  return w.length >= 3 ? w : null;
+};
+
+/** A line the statement doesn't say the category of ("Other …"): the category the same name had the last time
+ *  it was entered (same kind), e.g. "Casey" → Payroll from last week's "Casey - weekly base". Else unchanged. */
+export function rememberedCategory(line: Pick<StatementLine, 'kind' | 'category' | 'description'>, entries: Pick<MoneyEntry, 'kind' | 'category' | 'description' | 'date'>[]): string {
+  if (!/^other\b/i.test(line.category)) return line.category;
+  const name = firstName(line.description);
+  if (!name) return line.category;
+  const last = entries
+    .filter((e) => e.kind === line.kind && firstName(e.description) === name && !/^other\b/i.test(e.category))
+    .sort((a, b) => b.date.localeCompare(a.date))[0];
+  return last?.category ?? line.category;
 }
 
 /** Already in Income & expenses (same day, kind, amount and description) — not added twice. */

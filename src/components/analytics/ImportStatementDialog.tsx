@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { FileUp } from 'lucide-react';
 import { Button, Modal } from '../ui';
 import { inputClass, labelClass } from '../workspace/formStyles';
-import { alreadyAdded, parseStatement, type ParsedStatement } from '../../services/finance/statementImport';
+import { alreadyAdded, parseStatement, rememberedCategory, type ParsedStatement } from '../../services/finance/statementImport';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, type MoneyEntry, type MoneyFields } from '../../services/finance/money';
 import { formatCents } from '../../services/workflow/policies';
 import { cn } from '../../utils/cn';
@@ -76,7 +76,7 @@ export function ImportStatementDialog({ entries, onClose, onSave }: { entries: M
       setDate(d);
       setFrom(parsed.from ?? d);
       setSkipped(parsed.skipped);
-      setRows(parsed.lines.map((l) => ({ ...l, amountText: dollars(l.amountCents), picked: !(d && alreadyAdded(l, d, entries)) })));
+      setRows(parsed.lines.map((l) => ({ ...l, category: rememberedCategory(l, entries), amountText: dollars(l.amountCents), picked: !(d && alreadyAdded(l, d, entries)) })));
     } catch {
       setMessage('This file couldn’t be read. Try the PDF, or an Excel / CSV export.');
     } finally {
