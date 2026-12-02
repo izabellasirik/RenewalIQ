@@ -27,6 +27,7 @@ import { restStore, sanitizeContext, userIdFromJwt } from './store.ts';
 import { EMAIL_MAX_TOKENS, EMAIL_PROMPT, EMAIL_TOOL, emailModel, emailUserMessage, validateEmailRequest } from './email.ts';
 import { SUMMARY_MAX_TOKENS, SUMMARY_PROMPT, SUMMARY_TOOL, notesUserMessage, summaryFrom, summaryModel, validateNotesRequest } from './summary.ts';
 import { DIRECTORY_MAX_TOKENS, DIRECTORY_PROMPT, DIRECTORY_TOOL, directoryFrom, directoryModel, directoryUserMessage, validateDirectoryRequest } from './directory.ts';
+import { STATEMENT_MAX_TOKENS, STATEMENT_PROMPT, STATEMENT_TOOL, statementFrom, statementModel, statementUserMessage, validateStatementRequest } from './statement.ts';
 
 const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages';
 const ANTHROPIC_VERSION = '2023-06-01';
@@ -331,7 +332,7 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'Vision extraction is not configured on this project yet.' }, 503);
   }
 
-  let body: { imageBase64?: string; mimeType?: string; fileName?: string; mode?: string; context?: unknown; emailText?: unknown; notesText?: unknown; directoryText?: unknown };
+  let body: { imageBase64?: string; mimeType?: string; fileName?: string; mode?: string; context?: unknown; emailText?: unknown; notesText?: unknown; directoryText?: unknown; statementText?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -421,6 +422,31 @@ Deno.serve(async (req: Request) => {
     if (result.status !== 200 || !('fromCache' in result)) return jsonResponse(result.body, result.status);
     const markets = directoryFrom(result.body);
     return markets ? jsonResponse({ markets, model: result.model, fromCache: result.fromCache }, 200) : jsonResponse({ error: 'No markets were found in this file.' }, 502);
+  }
+
+  if (body.mode === 'money_statement') {
+    // Income & expenses → Import statement → "Read with AI" (the admin clicks it): signed-in users only.
+    const userId = userIdFromJwt(req.headers.get('Authorization'));
+    if (!userId) return jsonResponse({ error: 'Sign in to read a statement.' }, 401);
+    const checked = validateStatementRequest(body);
+    if (!checked.ok) return jsonResponse({ error: checked.error }, 400);
+    const model = statementModel((n) => Deno.env.get(n), DEFAULT_MODEL);
+    const result = await handleRead(
+      { operation: 'money_statement', content: checked.text, fileName: null, context: sanitizeContext(body.context), userId },
+      {
+        store,
+        configuredModel: model,
+        callModel: () =>
+          callAnthropic(
+            apiKey,
+            { model, max_tokens: STATEMENT_MAX_TOKENS, system: STATEMENT_PROMPT, tools: [STATEMENT_TOOL], tool_choice: { type: 'tool', name: STATEMENT_TOOL.name }, messages: [{ role: 'user', content: statementUserMessage(checked.text) }] },
+            model
+          ),
+      }
+    );
+    if (result.status !== 200 || !('fromCache' in result)) return jsonResponse(result.body, result.status);
+    const statement = statementFrom(result.body);
+    return statement ? jsonResponse({ statement, model: result.model, fromCache: result.fromCache }, 200) : jsonResponse({ error: 'No income or expense lines were found in this file.' }, 502);
   }
 
   const { imageBase64, mimeType, fileName } = body;

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { FileUp } from 'lucide-react';
+import { FileUp, Sparkles } from 'lucide-react';
 import { Button, Modal } from '../ui';
 import { inputClass, labelClass } from '../workspace/formStyles';
 import { alreadyAdded, parseStatement, rememberedCategory, type ParsedStatement } from '../../services/finance/statementImport';
@@ -8,20 +8,20 @@ import { formatCents } from '../../services/workflow/policies';
 import { cn } from '../../utils/cn';
 
 /** The lines of a file as cells: a PDF's lines of text, a spreadsheet's rows (header row included) — or why it can't be read. */
-async function fileLines(file: File): Promise<{ lines: string[][]; problem?: string }> {
+async function fileLines(file: File): Promise<{ lines: string[][]; problem?: string; /** AI can't help either (not a statement file). */ noAi?: boolean }> {
   const isPdf = /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
   if (!isPdf && (/^image\//.test(file.type) || /\.(jpe?g|png|heic|heif|gif|webp)$/i.test(file.name))) {
-    return { lines: [], problem: `“${file.name}” is a photo or screenshot — it can’t be read yet. Use the statement’s PDF, Excel or CSV file.` };
+    return { lines: [], problem: `“${file.name}” is a photo — AI can read it.` };
   }
   if (!/\.(pdf|xlsx|xls|csv)$/i.test(file.name) && !isPdf && !/sheet|excel|csv/i.test(file.type)) {
-    return { lines: [], problem: `“${file.name}” isn’t a PDF, Excel or CSV file.` };
+    return { lines: [], problem: `“${file.name}” isn’t a PDF, Excel, CSV or photo.`, noAi: true };
   }
   if (isPdf) {
     const { parsePdf } = await import('../../services/ingestion/parsePdf');
     const raw = await parsePdf(file, { ocrScannedPages: false });
     const lines = (raw.layout ?? []).map((l) => l.cells.map((c) => c.text));
     if (lines.length) return { lines };
-    if (raw.scannedPages?.length) return { lines, problem: `“${file.name}” is a scan (a picture of the page, no text in it), so it can’t be read. Use the PDF the statement was saved as.` };
+    if (raw.scannedPages?.length) return { lines, problem: `“${file.name}” is a scan (a picture of the page) — AI can read it.` };
     return { lines, problem: `“${file.name}” couldn’t be opened on this device${raw.warnings[0] ? ` (${raw.warnings[0].replace(/^Could not read this PDF: /, '').replace(/\.+$/, '')})` : ''}. Try it on a computer, or use the Excel / CSV file.` };
   }
   const { parseFile } = await import('../../services/ingestion/parseFile');
@@ -58,31 +58,64 @@ export function ImportStatementDialog({ entries, onClose, onSave }: { entries: M
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState<{ done: number; total: number } | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  /** The file chosen, kept for "Read with AI". */
+  const [file, setFile] = useState<File | null>(null);
+  /** The lines shown were read by AI (they need checking). */
+  const [byAi, setByAi] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
 
-  async function read(file: File) {
+  function show(parsed: ParsedStatement, name: string, ai: boolean) {
+    const d = parsed.date ?? '';
+    setFileName(name);
+    setPeriod(parsed.period);
+    setDate(d);
+    setFrom(parsed.from ?? d);
+    setSkipped(parsed.skipped);
+    setByAi(ai);
+    setMessage('');
+    setRows(parsed.lines.map((l) => ({ ...l, category: rememberedCategory(l, entries), amountText: dollars(l.amountCents), picked: !(d && alreadyAdded(l, d, entries)) })));
+  }
+
+  async function read(f: File) {
     setBusy(true);
     setMessage('');
+    setFile(f);
     try {
-      const { lines, problem } = await fileLines(file);
+      const { lines, problem, noAi } = await fileLines(f);
+      if (noAi) setFile(null);
       const parsed = problem ? null : parseStatement(lines);
       if (!parsed) {
         setRows(null);
-        setMessage(problem ?? `No income or expense lines were found in “${file.name}”. It needs headings like “INCOME” / “EXPENSES” with a description and an amount on each line.`);
+        setMessage(problem ?? `The income and expense lines in “${f.name}” couldn’t be found.`);
         return;
       }
-      const d = parsed.date ?? '';
-      setFileName(file.name);
-      setPeriod(parsed.period);
-      setDate(d);
-      setFrom(parsed.from ?? d);
-      setSkipped(parsed.skipped);
-      setRows(parsed.lines.map((l) => ({ ...l, category: rememberedCategory(l, entries), amountText: dollars(l.amountCents), picked: !(d && alreadyAdded(l, d, entries)) })));
+      show(parsed, f.name, false);
     } catch {
-      setMessage('This file couldn’t be read. Try the PDF, or an Excel / CSV export.');
+      setRows(null);
+      setMessage(`“${f.name}” couldn’t be read.`);
     } finally {
       setBusy(false);
     }
   }
+
+  /** Only when the admin clicks it: the file's text goes to AI, which lists the lines for the same preview. */
+  async function readWithAi() {
+    if (!file) return;
+    setAiBusy(true);
+    try {
+      const { readStatementWithAi } = await import('../../services/finance/readStatementAI');
+      const res = await readStatementWithAi(file);
+      if (res.ok) show(res.statement, file.name, true);
+      else setMessage(res.message);
+    } finally {
+      setAiBusy(false);
+    }
+  }
+  const aiButton = (label: string) => (
+    <Button size="sm" variant="secondary" onClick={() => void readWithAi()} disabled={aiBusy || !file} data-testid="statement-read-ai">
+      <Sparkles size={14} /> {aiBusy ? 'Reading with AI…' : label}
+    </Button>
+  );
 
   // Each line as edited: its amount from what's typed, and whether it looks already added.
   const lines = (rows ?? []).map((r) => {
@@ -138,7 +171,7 @@ export function ImportStatementDialog({ entries, onClose, onSave }: { entries: M
         )
       }
     >
-      <input ref={input} type="file" accept=".pdf,application/pdf,.xlsx,.xls,.csv,text/csv" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void read(f); e.target.value = ''; }} />
+      <input ref={input} type="file" accept=".pdf,application/pdf,.xlsx,.xls,.csv,text/csv,image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void read(f); e.target.value = ''; }} />
       {!rows && (
         <div
           onDragOver={(e) => e.preventDefault()}
@@ -151,11 +184,21 @@ export function ImportStatementDialog({ entries, onClose, onSave }: { entries: M
             Drop the income & expense statement here or{' '}
             <button type="button" className="cursor-pointer font-medium text-[var(--color-brand-700)] underline" onClick={() => input.current?.click()} disabled={busy}>browse</button>
           </span>
-          <span className="text-xs text-[var(--color-ink-500)]">PDF, Excel or CSV. Nothing is added until you check it.</span>
+          <span className="text-xs text-[var(--color-ink-500)]">PDF, Excel, CSV or a photo. Nothing is added until you check it.</span>
           {busy && <span className="text-xs text-[var(--color-ink-500)]">Reading…</span>}
         </div>
       )}
-      {message && <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">{message}</p>}
+      {message && (
+        <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
+          <p>{message}</p>
+          {file && !rows && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              {aiButton('Read with AI')}
+              <span className="text-xs text-amber-800">Sends the file’s text to the AI service. You check every line before it’s added.</span>
+            </div>
+          )}
+        </div>
+      )}
       {rows && (
         <div className="flex flex-col gap-3" data-testid="statement-preview">
           <div className="flex flex-wrap items-end gap-3">
@@ -174,6 +217,11 @@ export function ImportStatementDialog({ entries, onClose, onSave }: { entries: M
             <p className="pb-2 text-sm text-[var(--color-ink-600)]">
               {fileName}{period ? ` · ${period}` : ''}
               <button type="button" className="ml-3 cursor-pointer text-xs font-medium text-[var(--color-brand-700)] hover:underline" onClick={() => input.current?.click()}>Choose another file</button>
+              {!byAi && (
+                <button type="button" className="ml-3 cursor-pointer text-xs font-medium text-[var(--color-brand-700)] hover:underline disabled:opacity-50" onClick={() => void readWithAi()} disabled={aiBusy} data-testid="statement-reread-ai">
+                  {aiBusy ? 'Reading with AI…' : 'Not right? Read with AI'}
+                </button>
+              )}
             </p>
           </div>
           <div className="max-h-[52vh] overflow-auto rounded-lg border border-[var(--color-ink-100)]">
@@ -216,6 +264,7 @@ export function ImportStatementDialog({ entries, onClose, onSave }: { entries: M
               </tbody>
             </table>
           </div>
+          {byAi && <p className="text-xs text-[var(--color-ink-600)]" data-testid="statement-by-ai"><Sparkles size={12} className="mr-1 inline" />Read by AI — check each line before adding.</p>}
           {skipped.length > 0 && <p className="text-xs text-[var(--color-ink-500)]">Left out: {skipped.join(', ')}.</p>}
           <datalist id="statement-cat-income">{[...INCOME_CATEGORIES, 'Broker fees', 'Carrier commission'].map((c) => <option key={c} value={c} />)}</datalist>
           <datalist id="statement-cat-expense">{[...EXPENSE_CATEGORIES, 'Agent commission', 'Referral partners'].map((c) => <option key={c} value={c} />)}</datalist>
