@@ -3,7 +3,7 @@ import { FileUp, Sparkles } from 'lucide-react';
 import { Button, Modal } from '../ui';
 import { inputClass, labelClass } from '../workspace/formStyles';
 import { alreadyAdded, parseStatement, rememberedCategory, type ParsedStatement } from '../../services/finance/statementImport';
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, type MoneyEntry, type MoneyFields } from '../../services/finance/money';
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, replacesAutomatic, type MoneyEntry, type MoneyFields } from '../../services/finance/money';
 import { formatCents } from '../../services/workflow/policies';
 import { cn } from '../../utils/cn';
 
@@ -140,7 +140,8 @@ export function ImportStatementDialog({ entries, onClose, onSave }: { entries: M
     // The week it covers (the date alone when the statement names no period, or the date was changed to before it).
     const days = from ? (Date.parse(date) - Date.parse(from)) / 86_400_000 : -1;
     const covers = days >= 0 && days <= 366 ? { coversFrom: from, coversTo: date } : { coversFrom: date, coversTo: date };
-    const replaces = (category: string, kind: Row['kind']) => (kind === 'income' ? /^\s*carrier\s+commission/i : /^\s*(agent|producer)\s+(commission|payout)/i).test(category);
+    // Commission, broker fees and partner payouts from a statement take the place of the automatic lines for its period.
+    const replaces = (category: string, kind: Row['kind']) => replacesAutomatic({ kind, category });
     setSaving({ done: 0, total: picked.length });
     const failed: string[] = [];
     for (const [i, r] of picked.entries()) {

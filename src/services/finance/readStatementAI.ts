@@ -2,6 +2,7 @@ import { supabase } from '../supabase/client';
 import { MAX_STATEMENT_TEXT, type StatementAi } from '../../../supabase/functions/extract-document-vision/statement';
 import type { ParsedStatement } from './statementImport';
 import { formatDateRange } from '../workflow/dates';
+import { replacesAutomatic } from './money';
 
 /**
  * Income & expenses → Import statement → "Read with AI": for a statement the app can't read itself (any layout,
@@ -37,7 +38,6 @@ async function statementText(file: File): Promise<string> {
   return raw.text ?? '';
 }
 
-const REPLACES = /^(carrier commission|agent commission)$/i;
 
 /** AI's lines as the preview's: carrier commission / agent payouts take the place of the policies' amounts, as when the app reads them. */
 export function fromAi(ai: StatementAi): ParsedStatement {
@@ -47,6 +47,6 @@ export function fromAi(ai: StatementAi): ParsedStatement {
     from: ai.periodStart ?? ai.periodEnd,
     period: range,
     skipped: [],
-    lines: ai.lines.map((l, i) => ({ key: `ai${i}`, kind: l.kind, category: l.category, description: l.description, amountCents: l.amountCents, section: '', ...(REPLACES.test(l.category) ? { replaces: true } : {}) })),
+    lines: ai.lines.map((l, i) => ({ key: `ai${i}`, kind: l.kind, category: l.category, description: l.description, amountCents: l.amountCents, section: '', ...(replacesAutomatic(l) ? { replaces: true } : {}) })),
   };
 }

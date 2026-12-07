@@ -45,9 +45,9 @@ describe('reading an income & expense statement', () => {
     ]);
     expect(s.skipped).toEqual(['Ada (0 sales) ($0.00)']);
   });
-  it('carrier commission and agent payouts take the place of the automatic amounts for the week', () => {
+  it('commission, broker fees and partner payouts take the place of the automatic amounts for the week', () => {
     expect(s.from).toBe('2026-11-16');
-    expect(s.lines.filter((l) => l.replaces).map((l) => l.description)).toEqual(['Carrier commissions earned', 'Ben (2 sales)']);
+    expect(s.lines.filter((l) => l.replaces).map((l) => l.description)).toEqual(['Carrier commissions earned', 'Broker fees recorded', 'Ben (2 sales)', 'Referral partners - payouts']);
   });
   it('a line already in Income & expenses is recognised', () => {
     const line = s.lines[3];

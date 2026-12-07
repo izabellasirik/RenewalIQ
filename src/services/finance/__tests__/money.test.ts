@@ -172,3 +172,38 @@ describe('downloaded reports leave out the import note', () => {
     expect(reportNotes('Paid by card\nImported from x.pdf')).toBe('Paid by card');
   });
 });
+
+describe('broker fees from the Broker fees tab', () => {
+  const fees = [
+    { date: '2026-11-18', feeCents: 40_000, partnerCents: 10_000, agentCents: 5_000, client: 'Sample Haulers' }, // in the statement's week
+    { date: '2026-11-25', feeCents: 30_000, partnerCents: 0, agentCents: 6_000, client: 'Atlas Freight' },
+  ];
+  it('the fee is income; partner and agent shares are expenses; the agency keeps the rest', () => {
+    const pl = profitAndLoss([], [], {}, '2026-11-01', '2026-11-30', { brokerFees: fees });
+    expect(pl.otherIncomeCents).toBe(70_000);
+    expect(pl.expenseCents).toBe(21_000);
+    expect(pl.profitCents).toBe(49_000);
+    expect(pl.income.find((c) => c.category === 'Broker fees')?.cents).toBe(70_000);
+    expect(pl.expenses.map((c) => [c.category, c.cents])).toEqual([['Agent broker-fee share', 11_000], ['Referral partners', 10_000]]);
+    expect(pl.byDate.find((d) => d.date === '2026-11-18')).toMatchObject({ brokerFeeCents: 40_000, partnerCents: 10_000, agentFeeCents: 5_000, clients: ['Sample Haulers'] });
+  });
+  it('a statement imported for the week replaces the fee, partner and agent lines for those dates only', () => {
+    const covers = { coversFrom: '2026-11-16', coversTo: '2026-11-22' };
+    const statement = [
+      entry({ id: 's1', kind: 'income', date: '2026-11-22', category: 'Broker fees', amountCents: 45_000, ...covers }),
+      entry({ id: 's2', kind: 'expense', date: '2026-11-22', category: 'Referral partners', amountCents: 9_000, ...covers }),
+      entry({ id: 's3', kind: 'expense', date: '2026-11-22', category: 'Agent commission', amountCents: 20_000, ...covers }),
+    ];
+    const pl = profitAndLoss(statement, [], {}, '2026-11-01', '2026-11-30', { brokerFees: fees });
+    expect(pl.otherIncomeCents).toBe(45_000 + 30_000); // the statement's fees + Nov 25 from the tab
+    expect(pl.expenseCents).toBe(9_000 + 6_000); // the statement's partners + Nov 25's agent share
+    expect(pl.commissionCents).toBe(20_000); // the statement's producer payouts
+    const day = pl.byDate.find((d) => d.date === '2026-11-18')!;
+    expect([!!day.feeReplacedBy, !!day.partnerReplacedBy, !!day.agentReplacedBy]).toEqual([true, true, true]);
+    expect(pl.recordedBrokerFeeEntries).toBe(0);
+  });
+  it('broker fees typed in by hand while the tab adds them: flagged as possibly counted twice', () => {
+    const pl = profitAndLoss([entry({ kind: 'income', date: '2026-11-20', category: 'Broker fees', amountCents: 5_000 })], [], {}, '2026-11-01', '2026-11-30', { brokerFees: fees });
+    expect(pl.recordedBrokerFeeEntries).toBe(1);
+  });
+});

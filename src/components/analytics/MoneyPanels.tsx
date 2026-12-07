@@ -9,6 +9,7 @@ import { useAgentCommissionRates } from '../../hooks/useAgentCommission';
 import { useMoneyEntries } from '../../hooks/useMoneyEntries';
 import { useCarrierRates } from '../../hooks/useCarrierRates';
 import { useLedger } from '../../hooks/useLedger';
+import { useBrokerFeeLines } from '../../hooks/useBrokerFeeLines';
 import { formatDateRange, formatShortDate, toLocalDateKey } from '../../services/workflow/dates';
 import { centsInput, formatCents, policyRows } from '../../services/workflow/policies';
 import { useRememberedView } from '../../hooks/useRememberedView';
@@ -17,7 +18,10 @@ import { moneyReport, profitLossReport } from '../../services/reports/analyticsR
 import { DownloadButtons } from './DownloadButtons';
 import { receiptUrl } from '../../services/supabase/moneyRepo';
 import {
+  AGENT_FEE_SHARE_CATEGORY,
+  BROKER_FEES_CATEGORY,
   EXPENSE_CATEGORIES,
+  PARTNER_PAYOUTS_CATEGORY,
   INCOME_CATEGORIES,
   MAX_RECEIPTS,
   MAX_RECEIPT_BYTES,
@@ -180,10 +184,11 @@ export function ProfitLossPanel() {
   const rows = useMemo(() => policyRows(accounts, quotes), [accounts, quotes]);
   const carrier = useCarrierRates();
   const ledger = useLedger();
+  const brokerFees = useBrokerFeeLines(period.from, period.to);
   const pl = useMemo(
-    () => profitAndLoss(money.entries, rows, rates.rates, period.from, period.to, { carrier: { rateOn: carrier.rateOn, isSet: carrier.isSet }, ledger: ledger.data?.transactions }),
+    () => profitAndLoss(money.entries, rows, rates.rates, period.from, period.to, { carrier: { rateOn: carrier.rateOn, isSet: carrier.isSet }, ledger: ledger.data?.transactions, brokerFees }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [money.entries, rows, rates.rates, period.from, period.to, carrier.rows, ledger.data]
+    [money.entries, rows, rates.rates, period.from, period.to, carrier.rows, ledger.data, brokerFees]
   );
   const [, setParams] = useSearchParams();
 
@@ -205,6 +210,11 @@ export function ProfitLossPanel() {
 
       {money.status === 'unavailable' && <Unavailable message={money.message} />}
 
+      {pl.recordedBrokerFeeEntries > 0 && (
+        <p className="rounded-lg border border-[var(--color-warning-600)]/30 bg-[var(--color-warning-100)] px-3 py-2 text-sm text-[var(--color-ink-700)]" role="status" data-testid="pl-recorded-fees">
+          {pl.recordedBrokerFeeEntries === 1 ? '1 income entry' : `${pl.recordedBrokerFeeEntries} income entries`} in this period {pl.recordedBrokerFeeEntries === 1 ? 'is' : 'are'} recorded by hand as broker fees, which are now added from the Broker fees tab — {pl.recordedBrokerFeeEntries === 1 ? 'it may be' : 'they may be'} counted twice. Check Income &amp; expenses.
+        </p>
+      )}
       {pl.recordedCarrierEntries > 0 && (
         <p className="rounded-lg border border-[var(--color-warning-600)]/30 bg-[var(--color-warning-100)] px-3 py-2 text-sm text-[var(--color-ink-700)]" role="status" data-testid="pl-recorded-carrier">
           {pl.recordedCarrierEntries === 1 ? '1 income entry' : `${pl.recordedCarrierEntries} income entries`} in this period {pl.recordedCarrierEntries === 1 ? 'is' : 'are'} recorded as carrier commission. Carrier commission on policies and endorsements is now added automatically, so {pl.recordedCarrierEntries === 1 ? 'it may be' : 'they may be'} counted twice. Check {pl.recordedCarrierEntries === 1 ? 'it' : 'them'} in Income &amp; expenses and remove or re-categorize {pl.recordedCarrierEntries === 1 ? 'it' : 'them'} if so.
@@ -222,7 +232,7 @@ export function ProfitLossPanel() {
           label="Income"
           cents={pl.incomeCents}
           id="income"
-          note={`${formatCents(pl.carrierCents)} carrier commission + ${formatCents(pl.otherIncomeCents)} recorded${pl.carrierNotSetCount ? ` · ${pl.carrierNotSetCount} without a carrier % set` : ''}`}
+          note={`${formatCents(pl.carrierCents)} carrier commission + ${formatCents(pl.otherIncomeCents)} other income (broker fees and entries)${pl.carrierNotSetCount ? ` · ${pl.carrierNotSetCount} without a carrier % set` : ''}`}
         />
         <Tile label="Expenses" cents={pl.expenseCents} id="expenses" />
         <Tile label="Agent commission" cents={pl.commissionCents} id="commission" note={pl.commissionMissing ? `${pl.commissionMissing} ${pl.commissionMissing === 1 ? 'policy / endorsement' : 'policies / endorsements'} without an agent, a split or a carrier %` : 'Each agent’s split of the carrier commission, as recorded'} />
@@ -353,19 +363,25 @@ export function IncomeExpensesPanel() {
   const policyList = useMemo(() => policyRows(accounts, quotes), [accounts, quotes]);
   const carrierRates = useCarrierRates();
   const ledger = useLedger();
+  const brokerFees = useBrokerFeeLines(period.from, period.to);
   const fromPolicies = useMemo(
-    () => profitAndLoss(money.entries, policyList, agentRates.rates, period.from, period.to, { carrier: { rateOn: carrierRates.rateOn, isSet: carrierRates.isSet }, ledger: ledger.data?.transactions }),
+    () => profitAndLoss(money.entries, policyList, agentRates.rates, period.from, period.to, { carrier: { rateOn: carrierRates.rateOn, isSet: carrierRates.isSet }, ledger: ledger.data?.transactions, brokerFees }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [money.entries, policyList, agentRates.rates, period.from, period.to, carrierRates.rows, ledger.data]
+    [money.entries, policyList, agentRates.rates, period.from, period.to, carrierRates.rows, ledger.data, brokerFees]
   );
   // One line per date (the date the policy was bound, or the commission recorded), each kind.
   // A statement imported for the date replaces it: still listed, crossed out, not counted.
   const autoRows = search.trim()
     ? []
     : fromPolicies.byDate.flatMap((d) => [
-        ...(kind !== 'expense' && d.carrierCents ? [{ key: `carrier-${d.date}`, date: d.date, kind: 'income' as const, category: 'Carrier commission', cents: d.carrierCents, clients: d.clients, replacedBy: d.carrierReplacedBy }] : []),
-        ...(kind !== 'income' && d.commissionCents ? [{ key: `agent-${d.date}`, date: d.date, kind: 'expense' as const, category: 'Agent commission', cents: d.commissionCents, clients: d.clients, replacedBy: d.agentReplacedBy }] : []),
+        ...(kind !== 'expense' && d.carrierCents ? [{ key: `carrier-${d.date}`, date: d.date, kind: 'income' as const, category: 'Carrier commission', cents: d.carrierCents, clients: d.clients, replacedBy: d.carrierReplacedBy, from: 'policies' as const }] : []),
+        ...(kind !== 'income' && d.commissionCents ? [{ key: `agent-${d.date}`, date: d.date, kind: 'expense' as const, category: 'Agent commission', cents: d.commissionCents, clients: d.clients, replacedBy: d.agentReplacedBy, from: 'policies' as const }] : []),
+        // From the Broker fees tab: the fee, and the partner's and agent's shares of it.
+        ...(kind !== 'expense' && d.brokerFeeCents ? [{ key: `fee-${d.date}`, date: d.date, kind: 'income' as const, category: BROKER_FEES_CATEGORY, cents: d.brokerFeeCents, clients: d.clients, replacedBy: d.feeReplacedBy, from: 'fees' as const }] : []),
+        ...(kind !== 'income' && d.partnerCents ? [{ key: `partner-${d.date}`, date: d.date, kind: 'expense' as const, category: PARTNER_PAYOUTS_CATEGORY, cents: d.partnerCents, clients: d.clients, replacedBy: d.partnerReplacedBy, from: 'fees' as const }] : []),
+        ...(kind !== 'income' && d.agentFeeCents ? [{ key: `agentfee-${d.date}`, date: d.date, kind: 'expense' as const, category: AGENT_FEE_SHARE_CATEGORY, cents: d.agentFeeCents, clients: d.clients, replacedBy: d.agentReplacedBy, from: 'fees' as const }] : []),
       ]);
+  const autoSource = (from: 'policies' | 'fees') => (from === 'fees' ? 'Broker fees' : 'Policies & endorsements');
   const countedAuto = autoRows.filter((r) => !r.replacedBy);
   const [, setParams] = useSearchParams();
   // The automatic lines among the entries, newest first.
@@ -405,7 +421,7 @@ export function IncomeExpensesPanel() {
               testId="money-filters-clear"
             />
             <DownloadButtons
-              report={() => moneyReport([...shown, ...countedAuto.map((r) => ({ id: r.key, kind: r.kind, date: r.date, category: r.category, description: 'From Policies & endorsements (added automatically)', amountCents: r.cents, notes: r.clients.join(', '), receipts: [], createdAt: '', updatedAt: '' }))], period.from, period.to, [kind !== 'all' ? `Show: ${kind === 'income' ? 'Income' : 'Expenses'}` : '', search ? `Search: “${search}”` : ''].filter(Boolean))}
+              report={() => moneyReport([...shown, ...countedAuto.map((r) => ({ id: r.key, kind: r.kind, date: r.date, category: r.category, description: `From ${autoSource(r.from)} (added automatically)`, amountCents: r.cents, notes: r.clients.join(', '), receipts: [], createdAt: '', updatedAt: '' }))], period.from, period.to, [kind !== 'all' ? `Show: ${kind === 'income' ? 'Income' : 'Expenses'}` : '', search ? `Search: “${search}”` : ''].filter(Boolean))}
               disabled={!shown.length && !countedAuto.length}
               testId="money-download"
             />
@@ -501,8 +517,8 @@ export function IncomeExpensesPanel() {
                             <span className="text-[var(--color-ink-800)]">{r.category}</span>
                           </td>
                           <td className="min-w-[220px] border-b border-[var(--color-ink-50)] px-3 py-2 text-[var(--color-ink-600)]">
-                            <button type="button" onClick={() => setParams(new URLSearchParams({ view: 'policies' }), { replace: true })} className="cursor-pointer text-[var(--color-brand-700)] hover:underline">
-                              From Policies &amp; endorsements
+                            <button type="button" onClick={() => setParams(new URLSearchParams({ view: r.from }), { replace: true })} className="cursor-pointer text-[var(--color-brand-700)] hover:underline">
+                              From {autoSource(r.from)}
                             </button>
                             <span className="mt-0.5 block text-xs text-[var(--color-ink-400)]">
                               {r.replacedBy ? `Not counted · statement used for ${formatDateRange(r.replacedBy.from, r.replacedBy.to)}` : `Added automatically · ${r.clients.slice(0, 2).join(', ')}${r.clients.length > 2 ? ` +${r.clients.length - 2} more` : ''}`}

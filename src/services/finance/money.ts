@@ -55,14 +55,41 @@ export const isRecordedCarrierCommission = (e: Pick<MoneyEntry, 'kind' | 'catego
 /** Agent commission recorded by hand (e.g. the payouts on an imported statement). */
 export const isRecordedAgentCommission = (e: Pick<MoneyEntry, 'kind' | 'category'>) => e.kind === 'expense' && /^\s*(agent|producer)\s+(commission|payout)/i.test(e.category);
 
+/** Broker fees recorded by hand (or imported from a statement). */
+export const isRecordedBrokerFees = (e: Pick<MoneyEntry, 'kind' | 'category'>) => e.kind === 'income' && /^\s*broker\s+fees?\b/i.test(e.category);
+/** Referral partner payouts recorded by hand (or imported from a statement). */
+export const isRecordedPartnerPayouts = (e: Pick<MoneyEntry, 'kind' | 'category'>) => e.kind === 'expense' && /^\s*referral\s+partners?\b/i.test(e.category);
+/** A recorded line of a kind the app also adds automatically (commission, broker fees, partner payouts): from a statement, it replaces those for its period. */
+export const replacesAutomatic = (e: Pick<MoneyEntry, 'kind' | 'category'>) => isRecordedCarrierCommission(e) || isRecordedAgentCommission(e) || isRecordedBrokerFees(e) || isRecordedPartnerPayouts(e);
+/** The automatic lines from the Broker fees tab (policies with a broker fee, by bound date). */
+export const BROKER_FEES_CATEGORY = 'Broker fees';
+export const PARTNER_PAYOUTS_CATEGORY = 'Referral partners';
+export const AGENT_FEE_SHARE_CATEGORY = 'Agent broker-fee share';
+
+/** One policy's broker fee split (from the Broker fees tab). */
+export interface BrokerFeeLine {
+  date: string;
+  feeCents: number;
+  partnerCents: number;
+  agentCents: number;
+  client: string;
+}
+
 /** The statement periods carrier / agent commission was imported for: on those dates the policies' amounts don't count. */
 export function statementCover(entries: Pick<MoneyEntry, 'kind' | 'category' | 'coversFrom' | 'coversTo'>[]) {
   const ranges = (pick: (e: Pick<MoneyEntry, 'kind' | 'category'>) => boolean) =>
     entries.filter((e) => pick(e) && e.coversFrom && e.coversTo).map((e) => ({ from: e.coversFrom!, to: e.coversTo! }));
   const carrier = ranges(isRecordedCarrierCommission);
   const agent = ranges(isRecordedAgentCommission);
+  const fee = ranges(isRecordedBrokerFees);
+  const partner = ranges(isRecordedPartnerPayouts);
   const find = (list: { from: string; to: string }[], date: string) => list.find((r) => date >= r.from && date <= r.to) ?? null;
-  return { carrier: (date: string) => find(carrier, date), agent: (date: string) => find(agent, date) };
+  return {
+    carrier: (date: string) => find(carrier, date),
+    agent: (date: string) => find(agent, date),
+    fee: (date: string) => find(fee, date),
+    partner: (date: string) => find(partner, date),
+  };
 }
 export const EXPENSE_CATEGORIES = [
   'Rent',
@@ -147,6 +174,8 @@ export interface ProfitLoss {
   adjustmentCount: number;
   /** Income entries in the period recorded by hand as carrier commission — possibly counted twice now. */
   recordedCarrierEntries: number;
+  /** Broker fees recorded by hand in the period (not from a statement) while the Broker fees tab's are added — possibly counted twice. */
+  recordedBrokerFeeEntries: number;
   /** Carrier and agent commission from the policies, by date (bound / recorded) — newest first. */
   byDate: PolicyDay[];
   expenseCents: number;
@@ -184,6 +213,8 @@ export interface ProfitLossOptions {
   carrier?: CarrierRateLookup;
   /** The agency's commission records (0064): used instead of working the amounts out. */
   ledger?: LedgerTransaction[];
+  /** The Broker fees tab's split, per policy: the fee is income, partner and agent shares are expenses. */
+  brokerFees?: BrokerFeeLine[];
 }
 
 /** One date's carrier and agent commission from the policies; replaced when a statement covers the date. */
@@ -194,6 +225,12 @@ export interface PolicyDay {
   clients: string[];
   carrierReplacedBy: { from: string; to: string } | null;
   agentReplacedBy: { from: string; to: string } | null;
+  /** From the Broker fees tab: the fees, and what goes to referral partners and agents. */
+  brokerFeeCents: number;
+  partnerCents: number;
+  agentFeeCents: number;
+  feeReplacedBy: { from: string; to: string } | null;
+  partnerReplacedBy: { from: string; to: string } | null;
 }
 
 export function profitAndLoss(entries: MoneyEntry[], rows: PolicyRow[], rates: Record<string, number>, from: string, to: string, opts: ProfitLossOptions = {}): ProfitLoss {
@@ -209,6 +246,7 @@ export function profitAndLoss(entries: MoneyEntry[], rows: PolicyRow[], rates: R
   let otherIncomeCents = 0;
   let expenseCents = 0;
   let recordedCarrierEntries = 0;
+  let recordedBrokerFeeEntries = 0;
   // Carrier commission / agent payouts from an imported statement: in those columns, not other income / expenses.
   const fromStatements: { date: string; carrier: number; agent: number }[] = [];
   for (const e of entries) {
@@ -223,6 +261,7 @@ export function profitAndLoss(entries: MoneyEntry[], rows: PolicyRow[], rates: R
     byCat[e.kind].set(e.category, t);
     if (e.kind === 'income') {
       if (isRecordedCarrierCommission(e) && !e.coversFrom) recordedCarrierEntries++;
+      if (isRecordedBrokerFees(e) && !e.coversFrom && opts.brokerFees?.length) recordedBrokerFeeEntries++;
       otherIncomeCents += e.amountCents;
       month(e.date).otherIncomeCents += e.amountCents;
     } else {
@@ -240,10 +279,17 @@ export function profitAndLoss(entries: MoneyEntry[], rows: PolicyRow[], rates: R
   let adjustmentCount = 0;
   const cover = statementCover(entries);
   const byDate = new Map<string, PolicyDay>();
+  const dayOf = (date: string) => {
+    let day = byDate.get(date);
+    if (!day) {
+      day = { date, carrierCents: 0, commissionCents: 0, clients: [], carrierReplacedBy: cover.carrier(date), agentReplacedBy: cover.agent(date), brokerFeeCents: 0, partnerCents: 0, agentFeeCents: 0, feeReplacedBy: cover.fee(date), partnerReplacedBy: cover.partner(date) };
+      byDate.set(date, day);
+    }
+    return day;
+  };
   const add = (date: string, net: number, carrierIn: number | null, commissionIn: number | null, client = '') => {
     premiumNetCents += net;
-    const day = byDate.get(date) ?? { date, carrierCents: 0, commissionCents: 0, clients: [], carrierReplacedBy: cover.carrier(date), agentReplacedBy: cover.agent(date) };
-    byDate.set(date, day);
+    const day = dayOf(date);
     if (client && !day.clients.includes(client)) day.clients.push(client);
     day.carrierCents += carrierIn ?? 0;
     day.commissionCents += commissionIn ?? 0;
@@ -280,6 +326,37 @@ export function profitAndLoss(entries: MoneyEntry[], rows: PolicyRow[], rates: R
     if (ledger) estimatedCount++;
     add(d, r.policy.netPremiumCents, rowCarrierCents(r, carrierLookup), rowCommissionCents(r, rates, carrierLookup), r.insured);
   }
+  // The Broker fees tab: the fee is income, the partner's and agent's shares are expenses — unless a statement
+  // imported for that date already has them (shown as replaced, not counted).
+  const addCat = (kind: 'income' | 'expense', category: string, cents: number) => {
+    const t = byCat[kind].get(category) ?? { category, cents: 0, count: 0 };
+    t.cents += cents;
+    t.count++;
+    byCat[kind].set(category, t);
+  };
+  for (const f of opts.brokerFees ?? []) {
+    if (!f.date || !inRange(f.date, from, to)) continue;
+    const day = dayOf(f.date);
+    if (f.client && !day.clients.includes(f.client)) day.clients.push(f.client);
+    day.brokerFeeCents += f.feeCents;
+    day.partnerCents += f.partnerCents;
+    day.agentFeeCents += f.agentCents;
+    if (!day.feeReplacedBy && f.feeCents) {
+      otherIncomeCents += f.feeCents;
+      month(f.date).otherIncomeCents += f.feeCents;
+      addCat('income', BROKER_FEES_CATEGORY, f.feeCents);
+    }
+    if (!day.partnerReplacedBy && f.partnerCents) {
+      expenseCents += f.partnerCents;
+      month(f.date).expenseCents += f.partnerCents;
+      addCat('expense', PARTNER_PAYOUTS_CATEGORY, f.partnerCents);
+    }
+    if (!day.agentReplacedBy && f.agentCents) {
+      expenseCents += f.agentCents;
+      month(f.date).expenseCents += f.agentCents;
+      addCat('expense', AGENT_FEE_SHARE_CATEGORY, f.agentCents);
+    }
+  }
   for (const st of fromStatements) {
     carrierCents += st.carrier;
     month(st.date).carrierCents += st.carrier;
@@ -305,6 +382,7 @@ export function profitAndLoss(entries: MoneyEntry[], rows: PolicyRow[], rates: R
     estimatedCount,
     adjustmentCount,
     recordedCarrierEntries,
+    recordedBrokerFeeEntries,
     byDate: [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date)),
     expenseCents,
     commissionCents,

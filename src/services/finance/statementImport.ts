@@ -74,11 +74,11 @@ function categorize(kind: MoneyKind, section: string, description: string): { ca
   const s = section.toLowerCase();
   if (kind === 'income') {
     if (/carrier\s+commission/.test(d)) return { category: 'Carrier commission', replaces: true };
-    if (/broker\s+fee/.test(d)) return { category: 'Broker fees' };
+    if (/broker\s+fee/.test(d)) return { category: 'Broker fees', replaces: true };
     if (/contingen|bonus/.test(d)) return { category: 'Contingency / bonus' };
     return { category: 'Other income' };
   }
-  if (/referral|partner/.test(d)) return { category: 'Referral partners' };
+  if (/referral|partner/.test(d)) return { category: 'Referral partners', replaces: true };
   if (/producer|sales|agent|commission/.test(s) || /\(\d+\s+sales?\)/.test(d)) {
     return { category: 'Agent commission', replaces: true };
   }
