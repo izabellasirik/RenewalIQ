@@ -1,10 +1,12 @@
-import { CircleCheck, CircleHelp, ChevronRight, Clock, NotebookPen, CircleX, Pencil, ShieldQuestion, UserRoundSearch } from 'lucide-react';
+import type { MouseEvent } from 'react';
+import { CircleCheck, CircleHelp, ChevronRight, Clock, ExternalLink, Mail, NotebookPen, CircleX, Pencil, Phone, ShieldQuestion, UserRoundSearch } from 'lucide-react';
 import type { MatchReason, MatchResult } from '../../types';
 import { COVERAGE_LABELS, VERDICT_LABELS } from '../../types';
 import { AccessStatusBadge } from './MarketAccessParts';
 import { Card, CardBody, Badge, VerdictBadge } from '../ui';
 import { AvailableThroughTag } from './AvailableThroughTag';
 import { getDistributionPartnerNamesByRecordId } from '../../services/appetite/distribution';
+import { canSubmit, phoneOf, portalHref, submissionMailto, telHref } from '../../services/appetite/submissionDraft';
 
 const MAX_LISTED = 3;
 
@@ -14,7 +16,7 @@ function verdictIcon(verdict: MatchResult['verdict']) {
   return CircleCheck;
 }
 
-export function MarketCard({ result, onClick, onEdit }: { result: MatchResult; onClick: () => void; /** Agency admins: edit this market's appetite (only passed when the user may). */ onEdit?: () => void }) {
+export function MarketCard({ result, onClick, onEdit, risk = [], agencyName }: { result: MatchResult; onClick: () => void; /** Agency admins: edit this market's appetite (only passed when the user may). */ onEdit?: () => void; /** The risk as searched, one line per filter — for the submission email draft. */ risk?: string[]; agencyName?: string | null }) {
   const failed = result.reasons.filter((r) => r.status === 'fail').slice(0, MAX_LISTED);
   const matched = result.reasons.filter((r) => r.status === 'pass').slice(0, MAX_LISTED);
   const needsVerification = result.reasons.filter((r): r is MatchReason => r.status === 'warning' && !!r.isDataGap).slice(0, MAX_LISTED);
@@ -147,6 +149,8 @@ export function MarketCard({ result, onClick, onEdit }: { result: MatchResult; o
           </div>
         )}
 
+        <NextStep result={result} risk={risk} agencyName={agencyName} />
+
         <div className="mt-4 flex items-center justify-between border-t border-[var(--color-ink-100)] pt-3 text-xs">
           <span className={`flex items-center gap-1 ${result.freshness === 'STALE' ? 'font-medium text-[var(--color-warning-600)]' : 'text-[var(--color-ink-400)]'}`}>
             <Clock size={12} />
@@ -158,5 +162,48 @@ export function MarketCard({ result, onClick, onEdit }: { result: MatchResult; o
         </div>
       </CardBody>
     </Card>
+  );
+}
+
+/** What to do with a matched market: open its portal, email a submission draft, or call — or why not yet. */
+function NextStep({ result, risk, agencyName }: { result: MatchResult; risk: string[]; agencyName?: string | null }) {
+  const access = result.access;
+  if (!access) return null;
+  if (!canSubmit(access.status)) {
+    return (
+      <p className="mt-3 rounded-md bg-[var(--color-ink-50)] px-2.5 py-2 text-xs text-[var(--color-ink-600)]" data-testid="not-available">
+        <span className="font-medium">Not available yet</span>
+        {access.documentedStatus ? ` — ${access.documentedStatus}` : ''}
+        {access.appointmentNotes ? `. ${access.appointmentNotes}` : ''}
+      </p>
+    );
+  }
+  const portal = portalHref(access);
+  const phone = phoneOf(access);
+  if (!portal && !access.submissionEmail && !phone) return null;
+  const stop = (e: MouseEvent) => e.stopPropagation();
+  const btn = 'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium';
+  return (
+    <div className="mt-3 flex flex-wrap gap-2" data-testid="next-step" onClick={stop}>
+      {portal && (
+        <a href={portal} target="_blank" rel="noreferrer" className={`${btn} border-[var(--color-brand-700)] bg-[var(--color-brand-700)] text-white hover:bg-[var(--color-brand-800)]`}>
+          <ExternalLink size={13} /> Open portal
+        </a>
+      )}
+      {access.submissionEmail && (
+        <a
+          href={submissionMailto(access.submissionEmail, result.marketName, risk, agencyName)}
+          title={`Opens a draft to ${access.submissionEmail} in your email app — nothing is sent from RenewalIQ`}
+          className={`${btn} ${portal ? 'border-[var(--color-ink-200)] bg-white text-[var(--color-ink-800)] hover:bg-[var(--color-ink-50)]' : 'border-[var(--color-brand-700)] bg-[var(--color-brand-700)] text-white hover:bg-[var(--color-brand-800)]'}`}
+        >
+          <Mail size={13} /> Email submission
+        </a>
+      )}
+      {phone && (
+        <a href={telHref(phone.phone)} title={phone.who ? `${phone.who} · ${phone.phone}` : phone.phone} className={`${btn} border-[var(--color-ink-200)] bg-white text-[var(--color-ink-800)] hover:bg-[var(--color-ink-50)]`}>
+          <Phone size={13} /> Call
+        </a>
+      )}
+    </div>
   );
 }

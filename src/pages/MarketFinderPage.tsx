@@ -7,6 +7,7 @@ import { useNavigate } from 'react-router-dom';
 import { PageContainer } from '../components/layout/PageContainer';
 import { Button, Badge, EmptyState } from '../components/ui';
 import { MarketCard } from '../components/appetite/MarketCard';
+import { canSubmit, riskLines } from '../services/appetite/submissionDraft';
 import { MarketDetailDrawer } from '../components/appetite/MarketDetailDrawer';
 import { AddToQuotesAction } from '../components/appetite/AddToQuotesAction';
 import { StateListInput } from '../components/appetite/StateListInput';
@@ -262,7 +263,9 @@ export function MarketFinderPage() {
       });
     }
 
-    return [...results].sort((a, b) => VERDICT_RANK[a.verdict] - VERDICT_RANK[b.verdict] || b.verifiedMatchCount - a.verifiedMatchCount || b.matchScore - a.matchScore);
+    // Markets the agency can't submit to yet (no appointment / route) go last, whatever their fit.
+    const blocked = (r: (typeof results)[number]) => (canSubmit(r.access?.status) ? 0 : 1);
+    return [...results].sort((a, b) => blocked(a) - blocked(b) || VERDICT_RANK[a.verdict] - VERDICT_RANK[b.verdict] || b.verifiedMatchCount - a.verifiedMatchCount || b.matchScore - a.matchScore);
   }, [filters, filtersActive, effectiveAppetiteRecords]);
 
   // Founder Analytics: Market Finder updates live, so filter changes alone are not a search. A search
@@ -288,6 +291,8 @@ export function MarketFinderPage() {
   }, [visibleResults]);
 
   const chips = useMemo(() => buildFilterChips(filters, update), [filters]);
+  const agencyName = useAccountsStore((s) => s.agencyAccess?.agencyName ?? null);
+  const risk = useMemo(() => riskLines(filters), [filters]);
   const selectedRecordId = selected?.appetiteRecordId ?? browsedRecordId;
   const selectedRecord = selectedRecordId ? effectiveAppetiteRecords.find((r) => r.id === selectedRecordId) ?? null : null;
 
@@ -484,6 +489,8 @@ export function MarketFinderPage() {
                       >
                         <MarketCard
                           result={result}
+                          risk={risk}
+                          agencyName={agencyName}
                           onClick={() => {
                             setBrowsedRecordId(null);
                             setSelected(result);
