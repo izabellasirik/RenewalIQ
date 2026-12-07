@@ -60,14 +60,10 @@ export function riskLines(f: MarketFinderFilters): string[] {
   const tri = (v: string) => (v === 'yes' ? 'yes' : v === 'no' ? 'no' : '');
   return [
     f.domicileState && `Domicile: ${f.domicileState}`,
-    f.operatingStates.length > 0 && `Operating states: ${f.operatingStates.join(', ')}`,
     f.fleetSize && `Fleet: ${f.fleetSize} unit${f.fleetSize === '1' ? '' : 's'}`,
     f.newVenture ? 'New venture' : yib && `Years in business: ${yib}`,
     f.operationTypes.length > 0 && `Operations: ${f.operationTypes.join(', ')}`,
-    f.cargoText.trim() && `Cargo: ${f.cargoText.trim()}`,
-    f.operatingRadius.trim() && `Radius: ${f.operatingRadius.trim()}`,
     cdl && `Least CDL experience: ${cdl}`,
-    f.minDriverAge && `Youngest driver: ${f.minDriverAge}`,
     tri(f.telematics) && `Telematics: ${tri(f.telematics)}`,
     tri(f.dashcams) && `Dash cameras: ${tri(f.dashcams)}`,
     f.coverageNeeded.length > 0 && `Coverage needed: ${f.coverageNeeded.join(', ')}`,

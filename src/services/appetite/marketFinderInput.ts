@@ -28,19 +28,15 @@ export type TriState = 'yes' | 'no' | 'unknown';
 /** Manual risk characteristics a broker enters directly, for markets search without an account/Risk Profile. */
 export interface MarketFinderFilters {
   domicileState: string;
-  operatingStates: string[];
   fleetSize: string;
   yearsInBusiness: string;
   /** Extra months on top of yearsInBusiness (0–11) — "1 year 6 months", or just "8 months". */
   yearsInBusinessMonths: string;
   newVenture: boolean;
   operationTypes: string[];
-  cargoText: string;
-  operatingRadius: string;
   minDriverExperienceYears: string;
   /** Extra months on top of minDriverExperienceYears — lets a broker search below 1 year (3, 6, 8 months). */
   minDriverExperienceMonths: string;
-  minDriverAge: string;
   telematics: TriState;
   dashcams: TriState;
   coverageNeeded: string[];
@@ -48,17 +44,13 @@ export interface MarketFinderFilters {
 
 export const EMPTY_MARKET_FINDER_FILTERS: MarketFinderFilters = {
   domicileState: '',
-  operatingStates: [],
   fleetSize: '',
   yearsInBusiness: '',
   yearsInBusinessMonths: '',
   newVenture: false,
   operationTypes: [],
-  cargoText: '',
-  operatingRadius: '',
   minDriverExperienceYears: '',
   minDriverExperienceMonths: '',
-  minDriverAge: '',
   telematics: 'unknown',
   dashcams: 'unknown',
   coverageNeeded: [],
@@ -101,21 +93,11 @@ export function buildProfileFromFilters(filters: MarketFinderFilters): RiskProfi
   const fleetSize = toNumber(filters.fleetSize);
   if (fleetSize !== undefined) profile.transportation.fleetSize = manualField(fleetSize);
 
-  if (filters.operatingStates.length > 0) profile.transportation.statesOfOperation = manualField(filters.operatingStates);
-  if (filters.operatingRadius.trim()) profile.transportation.operatingRadius = manualField(filters.operatingRadius.trim());
-
-  const cargoFromText = filters.cargoText
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const commodities = [...filters.operationTypes, ...cargoFromText];
+  const commodities = [...filters.operationTypes];
   if (commodities.length > 0) profile.transportation.commoditiesHauled = manualField(commodities);
 
   const minDriverExperienceYears = filterDuration(filters.minDriverExperienceYears, filters.minDriverExperienceMonths);
   if (minDriverExperienceYears !== undefined) profile.transportation.minDriverExperienceYears = manualField(minDriverExperienceYears);
-
-  const minDriverAge = toNumber(filters.minDriverAge);
-  if (minDriverAge !== undefined) profile.transportation.minDriverAge = manualField(minDriverAge);
 
   if (filters.telematics !== 'unknown') profile.transportation.telematics = manualField(filters.telematics === 'yes');
   if (filters.dashcams !== 'unknown') profile.transportation.dashcams = manualField(filters.dashcams === 'yes');
@@ -126,17 +108,13 @@ export function buildProfileFromFilters(filters: MarketFinderFilters): RiskProfi
 export function hasAnyFilter(filters: MarketFinderFilters): boolean {
   return (
     !!filters.domicileState ||
-    filters.operatingStates.length > 0 ||
     !!filters.fleetSize ||
     !!filters.yearsInBusiness ||
     !!filters.yearsInBusinessMonths ||
     filters.newVenture ||
     filters.operationTypes.length > 0 ||
-    !!filters.cargoText.trim() ||
-    !!filters.operatingRadius.trim() ||
     !!filters.minDriverExperienceYears ||
     !!filters.minDriverExperienceMonths ||
-    !!filters.minDriverAge ||
     filters.telematics !== 'unknown' ||
     filters.dashcams !== 'unknown' ||
     filters.coverageNeeded.length > 0

@@ -10,7 +10,6 @@ import { MarketCard } from '../components/appetite/MarketCard';
 import { canSubmit, riskLines } from '../services/appetite/submissionDraft';
 import { MarketDetailDrawer } from '../components/appetite/MarketDetailDrawer';
 import { AddToQuotesAction } from '../components/appetite/AddToQuotesAction';
-import { StateListInput } from '../components/appetite/StateListInput';
 import { CarrierDrawer, carrierRowFor, type Row as CarrierRow } from './CarriersPage';
 import { useAccountsStore } from '../state/useAccountsStore';
 import { matchAllMarkets, VERDICT_RANK } from '../services/appetite/matchingEngine';
@@ -105,10 +104,6 @@ function buildFilterChips(filters: MarketFinderFilters, update: <K extends keyof
 
   if (filters.domicileState) chips.push({ id: 'domicileState', label: filters.domicileState, onRemove: () => update('domicileState', '') });
 
-  filters.operatingStates.forEach((s) => {
-    chips.push({ id: `opState-${s}`, label: `Operates in ${s}`, onRemove: () => update('operatingStates', filters.operatingStates.filter((x) => x !== s)) });
-  });
-
   if (filters.fleetSize) chips.push({ id: 'fleetSize', label: `${filters.fleetSize} Power Units`, onRemove: () => update('fleetSize', '') });
 
   if (filters.newVenture) {
@@ -126,31 +121,9 @@ function buildFilterChips(filters: MarketFinderFilters, update: <K extends keyof
       });
   }
 
-  if (filters.operatingRadius.trim()) chips.push({ id: 'operatingRadius', label: filters.operatingRadius.trim(), onRemove: () => update('operatingRadius', '') });
-
   filters.operationTypes.forEach((t) => {
     chips.push({ id: `opType-${t}`, label: t, onRemove: () => update('operationTypes', filters.operationTypes.filter((x) => x !== t)) });
   });
-
-  filters.cargoText
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .forEach((c) => {
-      chips.push({
-        id: `cargo-${c}`,
-        label: c,
-        onRemove: () =>
-          update(
-            'cargoText',
-            filters.cargoText
-              .split(',')
-              .map((s) => s.trim())
-              .filter((x) => x && x !== c)
-              .join(', ')
-          ),
-      });
-    });
 
   const minExp = filterDuration(filters.minDriverExperienceYears, filters.minDriverExperienceMonths);
   if (minExp)
@@ -162,7 +135,6 @@ function buildFilterChips(filters: MarketFinderFilters, update: <K extends keyof
         update('minDriverExperienceMonths', '');
       },
     });
-  if (filters.minDriverAge) chips.push({ id: 'minAge', label: `Driver age ${filters.minDriverAge}+`, onRemove: () => update('minDriverAge', '') });
   if (filters.telematics !== 'unknown') chips.push({ id: 'telematics', label: `Telematics: ${filters.telematics === 'yes' ? 'Yes' : 'No'}`, onRemove: () => update('telematics', 'unknown') });
   if (filters.dashcams !== 'unknown') chips.push({ id: 'dashcams', label: `Dashcams: ${filters.dashcams === 'yes' ? 'Yes' : 'No'}`, onRemove: () => update('dashcams', 'unknown') });
 
@@ -355,11 +327,6 @@ export function MarketFinderPage() {
           </div>
 
           <div>
-            <label className={fieldLabelClass()}>Operating States</label>
-            <StateListInput value={filters.operatingStates} onChange={(states) => update('operatingStates', states)} placeholder="e.g. NJ, NY, PA" className={inputClass()} />
-          </div>
-
-          <div>
             <label className={fieldLabelClass()}>Fleet Size</label>
             <input type="number" min={0} value={filters.fleetSize} onChange={(e) => update('fleetSize', e.target.value)} placeholder="Units" className={inputClass()} />
           </div>
@@ -383,18 +350,8 @@ export function MarketFinderPage() {
           </label>
 
           <div>
-            <label className={fieldLabelClass()}>Operating Radius</label>
-            <input value={filters.operatingRadius} onChange={(e) => update('operatingRadius', e.target.value)} placeholder="e.g. 500 miles or Regional" className={inputClass()} />
-          </div>
-
-          <div>
             <label className={fieldLabelClass()}>Operation Type</label>
             <ToggleChips options={OPERATION_TYPE_OPTIONS} selected={filters.operationTypes} onToggle={(v) => update('operationTypes', toggleInArray(filters.operationTypes, v))} />
-          </div>
-
-          <div>
-            <label className={fieldLabelClass()}>Cargo / Commodity</label>
-            <input value={filters.cargoText} onChange={(e) => update('cargoText', e.target.value)} placeholder="e.g. steel, produce" className={inputClass()} />
           </div>
 
           <div>
@@ -403,11 +360,6 @@ export function MarketFinderPage() {
               <input type="number" min={0} value={filters.minDriverExperienceYears} onChange={(e) => update('minDriverExperienceYears', e.target.value)} placeholder="Years" aria-label="Minimum driver experience — years" className={inputClass()} />
               <input type="number" min={0} max={11} value={filters.minDriverExperienceMonths} onChange={(e) => update('minDriverExperienceMonths', e.target.value)} placeholder="Months" aria-label="Minimum driver experience — months" className={inputClass()} />
             </div>
-          </div>
-
-          <div>
-            <label className={fieldLabelClass()}>Min. Driver Age</label>
-            <input type="number" min={0} value={filters.minDriverAge} onChange={(e) => update('minDriverAge', e.target.value)} placeholder="Age" className={inputClass()} />
           </div>
 
           <div>
